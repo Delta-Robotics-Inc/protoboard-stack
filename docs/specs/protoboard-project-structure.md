@@ -1,7 +1,9 @@
 # Protoboard project structure
 
-Status: proposed conventions for the first quadcopter project. Package names and
-schemas are provisional; this is a target layout, not a shipped scaffold.
+Status: built. `protoboard init` creates the base of this layout (the root
+files, `src/`, `parts/` and `docs/`); `package-lock.json` comes with the first
+`npm install`, and the other files and folders as the work reaches them. The tree below is a quadcopter's; other projects have the folders
+they need, for example `src/boards/` and `src/enclosures/`.
 
 ```text
 quadcopter/
