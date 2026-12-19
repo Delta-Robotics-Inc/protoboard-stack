@@ -142,6 +142,100 @@ export function malformedInterfaces(def: ModuleDef): string[] {
   return out;
 }
 
+/** A malformed local definition, and where to point the finding when not at the definition itself. */
+export interface DefinitionIssue {
+  message: string;
+  locate?: { key: string; value: string };
+}
+
+/** Whether an exported value is meant to be a local definition, including one missing `interfaces`. */
+export const isDefinitionCandidate = (v: unknown): v is ModuleDef & Record<string, unknown> => {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+  const d = v as Record<string, unknown>;
+  return typeof d.id === "string" && ("interfaces" in d || "children" in d || "links" in d || d.kind === "module");
+};
+
+/**
+ * Every shape mistake in a local definition that would otherwise crash the
+ * resolver or UHD checks far from its cause. Empty when the definition is sound.
+ */
+export function malformedDefinition(v: unknown): DefinitionIssue[] {
+  if (!isDefinitionCandidate(v)) return [];
+  const def = v as Record<string, unknown>;
+  const out: DefinitionIssue[] = [];
+  if (!Array.isArray(def.interfaces)) {
+    out.push({ message: `${def.id} has no \`interfaces\` list` });
+  } else {
+    const bad = malformedInterfaces(v as ModuleDef);
+    if (bad.length) out.push({ message: `${def.id}: ${bad.join("; ")}` });
+    for (const iface of def.interfaces) {
+      if (!iface || typeof iface !== "object" || Array.isArray(iface)) continue;
+      const i = iface as Record<string, unknown>;
+      if (!Array.isArray(i.protocols)) continue;
+      const ifaceId = typeof i.id === "string" ? i.id : "?";
+      for (const protocol of i.protocols) {
+        if (!protocol || typeof protocol !== "object" || Array.isArray(protocol)) continue;
+        const p = protocol as Record<string, unknown>;
+        if ("roles" in p && (!Array.isArray(p.roles) || p.roles.some((r) => typeof r !== "string"))) {
+          out.push({
+            message: `${def.id}: interface \`${ifaceId}\`: \`roles\` must be an array of strings`,
+            ...(typeof i.id === "string" ? { locate: { key: "id", value: i.id } } : {}),
+          });
+        }
+      }
+    }
+  }
+  if (def.children !== undefined) {
+    if (!Array.isArray(def.children)) out.push({ message: `${def.id}: \`children\` must be a list` });
+    else for (const child of def.children) {
+      if (!child || typeof child !== "object" || Array.isArray(child)) {
+        out.push({ message: `${def.id}: child is not an object` });
+        continue;
+      }
+      const c = child as Record<string, unknown>;
+      if (typeof c.id !== "string") out.push({ message: `${def.id}: child has no \`id\`` });
+      if (typeof c.moduleDefId !== "string") {
+        const childId = typeof c.id === "string" ? c.id : "?";
+        out.push({
+          message: `${def.id}: child \`${childId}\` has no \`moduleDefId\``,
+          ...(typeof c.id === "string" ? { locate: { key: "id", value: c.id } } : {}),
+        });
+      }
+    }
+  }
+  if (def.links !== undefined) {
+    if (!Array.isArray(def.links)) out.push({ message: `${def.id}: \`links\` must be a list` });
+    else for (const link of def.links) {
+      if (!link || typeof link !== "object" || Array.isArray(link)) {
+        out.push({ message: `${def.id}: link is not an object` });
+        continue;
+      }
+      const l = link as Record<string, unknown>;
+      const linkId = typeof l.id === "string" ? l.id : "?";
+      const locate = typeof l.id === "string" ? { key: "id", value: l.id } : undefined;
+      for (const side of ["a", "b"] as const) {
+        const end = l[side];
+        if (!end || typeof end !== "object" || Array.isArray(end)) {
+          const kind = end === null ? "null" : typeof end;
+          out.push({
+            message: `${def.id}: link \`${linkId}\` end \`${side}\` is a ${kind}; an endpoint is \`{ child, interfaceId }\``,
+            ...(locate ? { locate } : {}),
+          });
+          continue;
+        }
+        const e = end as Record<string, unknown>;
+        if (typeof e.interfaceId !== "string" || ("child" in e && typeof e.child !== "string")) {
+          out.push({
+            message: `${def.id}: link \`${linkId}\` end \`${side}\` is not a valid endpoint; an endpoint is \`{ child, interfaceId }\``,
+            ...(locate ? { locate } : {}),
+          });
+        }
+      }
+    }
+  }
+  return out;
+}
+
 /** Line of `id: "<id>"` in a source file, for source-located diagnostics. */
 export function locateId(file: string, id: string, root: string, key = "id"): SourceLocation {
   const text = readFileSync(file, "utf8");
@@ -337,23 +431,26 @@ export async function loadDefinitions(root: string, config: ProtoboardConfig, im
     }
     for (const value of Object.values(mod)) {
       for (const def of Array.isArray(value) ? value : [value]) {
-        if (!isModuleDef(def) || seen.has(def)) continue;
+        if (!isDefinitionCandidate(def) || seen.has(def)) continue;
         seen.add(def);
         // a definition re-exported from another local file belongs to the file that declares its id
         const declared = files.find((f) => locateId(f, def.id, root).line !== undefined) ?? file;
         const source = locateId(declared, def.id, root);
-        // an interface that is not one object (a builder's array not spread) would crash the checks far from its cause:
+        // a shape mistake would crash the resolver or checks far from its cause:
         // say where it is and leave the definition out, so its users report it unresolved instead
-        const bad = malformedInterfaces(def);
-        if (bad.length) {
-          diagnostics.push({
-            code: "PB_DEFINITION_INVALID",
-            severity: "error",
-            entity: { kind: "definition", id: def.id },
-            message: `${def.id}: ${bad.join("; ")}`,
-            source,
-            validator: "protoboard/loader",
-          });
+        const issues = malformedDefinition(def);
+        if (issues.length) {
+          for (const issue of issues) {
+            const at = issue.locate ? locateId(declared, issue.locate.value, root, issue.locate.key) : source;
+            diagnostics.push({
+              code: "PB_DEFINITION_INVALID",
+              severity: "error",
+              entity: { kind: "definition", id: def.id },
+              message: issue.message,
+              source: at.line ? at : source,
+              validator: "protoboard/loader",
+            });
+          }
           continue;
         }
         records.push({
