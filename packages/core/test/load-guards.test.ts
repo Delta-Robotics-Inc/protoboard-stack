@@ -90,6 +90,12 @@ describe("a local definition with the wrong shape", () => {
     expect(bad[0]).toMatchObject({ severity: "error", entity: { kind: "definition", id: "sys" }, source: { file: "src/sys.uhd.ts", line: 2 } });
     expect(bad[0].message).toMatch(/sys has no `interfaces` list/);
     expect(p.checks.find((c) => c.validator === "uhd/checkSystem")).toMatchObject({ status: "skipped", reason: expect.stringMatching(/invalid definitions/) });
+    expect(p.checks.find((c) => c.validator === "protoboard/resolve")).toEqual({
+      validator: "protoboard/resolve",
+      status: "skipped",
+      reason: "invalid root",
+      counts: { error: 0, warning: 0, info: 0 },
+    });
   });
 
   it("reports a child without moduleDefId at the child line", async () => {

@@ -264,7 +264,8 @@ export async function loadProject(dir = process.cwd(), options: LoadOptions = {}
     }
   }
   runs.push({ validator: "protoboard/registry", status: "ran", counts: count(diagnostics, "protoboard/registry") });
-  runs.push({ validator: "protoboard/resolve", status: rootDef ? "ran" : "skipped", ...(rootDef ? {} : { reason: "no root" }), counts: count(diagnostics, "protoboard/resolve") });
+  const resolveSkip = !rootDef ? "no root" : rootDefInvalid ? "invalid root" : undefined;
+  runs.push({ validator: "protoboard/resolve", status: resolveSkip ? "skipped" : "ran", ...(resolveSkip ? { reason: resolveSkip } : {}), counts: count(diagnostics, "protoboard/resolve") });
 
   // ---- artifacts: resolve each against its origin's base
   const artifacts: ResolvedArtifact[] = [];
