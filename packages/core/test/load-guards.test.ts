@@ -75,6 +75,95 @@ describe("a definition whose interfaces are not one object each", () => {
   });
 });
 
+describe("a local definition with the wrong shape", () => {
+  it("reports a root without interfaces and skips the model checks", async () => {
+    const dir = join(TMP, "shape-root-interfaces");
+    rmSync(dir, { recursive: true, force: true });
+    write(dir, {
+      "package.json": JSON.stringify({ name: "shape-root-interfaces", type: "module" }),
+      "protoboard.config.ts": CONFIG,
+      "src/sys.uhd.ts": `export const SYS = {\n  id: "sys",\n  name: "sys",\n  kind: "module",\n  children: [],\n  links: [],\n};\n`,
+    });
+    const p = await loadProject(dir);
+    const bad = p.diagnostics.filter((d) => d.code === "PB_DEFINITION_INVALID");
+    expect(bad).toHaveLength(1);
+    expect(bad[0]).toMatchObject({ severity: "error", entity: { kind: "definition", id: "sys" }, source: { file: "src/sys.uhd.ts", line: 2 } });
+    expect(bad[0].message).toMatch(/sys has no `interfaces` list/);
+    expect(p.checks.find((c) => c.validator === "uhd/checkSystem")).toMatchObject({ status: "skipped", reason: expect.stringMatching(/invalid definitions/) });
+    expect(p.checks.find((c) => c.validator === "protoboard/resolve")).toEqual({
+      validator: "protoboard/resolve",
+      status: "skipped",
+      reason: "invalid root",
+      counts: { error: 0, warning: 0, info: 0 },
+    });
+  });
+
+  it("reports a child without moduleDefId at the child line", async () => {
+    const dir = join(TMP, "shape-child-moduleDefId");
+    rmSync(dir, { recursive: true, force: true });
+    write(dir, {
+      "package.json": JSON.stringify({ name: "shape-child-moduleDefId", type: "module" }),
+      "protoboard.config.ts": CONFIG,
+      "src/sys.uhd.ts": `export const SYS = {\n  id: "sys",\n  interfaces: [],\n  children: [\n    { id: "mcu" },\n  ],\n  links: [],\n};\n`,
+    });
+    const p = await loadProject(dir);
+    const bad = p.diagnostics.find((d) => d.code === "PB_DEFINITION_INVALID" && /moduleDefId/.test(d.message));
+    expect(bad).toMatchObject({ severity: "error", entity: { kind: "definition", id: "sys" }, source: { file: "src/sys.uhd.ts", line: 5 } });
+    expect(bad!.message).toMatch(/sys: child `mcu` has no `moduleDefId`/);
+    expect(p.checks.find((c) => c.validator === "uhd/checkSystem")).toMatchObject({ status: "skipped", reason: expect.stringMatching(/invalid definitions/) });
+  });
+
+  it("reports a string link endpoint at the link line", async () => {
+    const dir = join(TMP, "shape-link-endpoint");
+    rmSync(dir, { recursive: true, force: true });
+    write(dir, {
+      "package.json": JSON.stringify({ name: "shape-link-endpoint", type: "module" }),
+      "protoboard.config.ts": CONFIG,
+      "src/sys.uhd.ts": `export const SYS = {\n  id: "sys",\n  interfaces: [],\n  children: [\n    { id: "a", moduleDefId: "board" },\n    { id: "b", moduleDefId: "board" },\n  ],\n  links: [\n    { id: "gnd_ab", a: "a.gnd", b: "b.gnd" },\n  ],\n};\n`,
+    });
+    const p = await loadProject(dir);
+    const bad = p.diagnostics.find((d) => d.code === "PB_DEFINITION_INVALID" && /end `a` is a string/.test(d.message));
+    expect(bad).toMatchObject({ severity: "error", entity: { kind: "definition", id: "sys" }, source: { file: "src/sys.uhd.ts", line: 9 } });
+    expect(bad!.message).toMatch(/sys: link `gnd_ab` end `a` is a string; an endpoint is `\{ child, interfaceId \}`/);
+    expect(p.checks.find((c) => c.validator === "uhd/checkSystem")).toMatchObject({ status: "skipped", reason: expect.stringMatching(/invalid definitions/) });
+  });
+
+  it("reports a non-array interface protocol roles value", async () => {
+    const dir = join(TMP, "shape-protocol-roles");
+    rmSync(dir, { recursive: true, force: true });
+    write(dir, {
+      "package.json": JSON.stringify({ name: "shape-protocol-roles", type: "module" }),
+      "protoboard.config.ts": CONFIG,
+      "src/sys.uhd.ts": `export const SYS = { id: "sys", interfaces: [], children: [{ id: "sensor", moduleDefId: "sensor" }], links: [] };\n`,
+      "src/sensor.uhd.ts": `export const SENSOR = {\n  id: "sensor",\n  interfaces: [\n    { id: "i2c", protocols: [{ type: "i2c", roles: "slave" }] },\n  ],\n};\n`,
+    });
+    const p = await loadProject(dir);
+    const bad = p.diagnostics.find((d) => d.code === "PB_DEFINITION_INVALID" && /roles/.test(d.message));
+    expect(bad).toMatchObject({ severity: "error", entity: { kind: "definition", id: "sensor" }, source: { file: "src/sensor.uhd.ts", line: 4 } });
+    expect(bad!.message).toMatch(/sensor: interface `i2c`: `roles` must be an array of strings/);
+    expect(p.definitions.has("sensor")).toBe(false);
+    expect(p.checks.find((c) => c.validator === "uhd/checkSystem")).toMatchObject({ status: "skipped", reason: expect.stringMatching(/invalid definitions/) });
+  });
+
+  it("reports a local part without interfaces instead of calling it undefined", async () => {
+    const dir = join(TMP, "shape-part-interfaces");
+    rmSync(dir, { recursive: true, force: true });
+    write(dir, {
+      "package.json": JSON.stringify({ name: "shape-part-interfaces", type: "module" }),
+      "protoboard.config.ts": CONFIG,
+      "src/sys.uhd.ts": `export const SYS = { id: "sys", interfaces: [], children: [{ id: "mcu", moduleDefId: "mcu-board" }], links: [] };\n`,
+      "src/board.uhd.ts": `export const BOARD = {\n  id: "mcu-board",\n  name: "MCU board",\n  kind: "module",\n};\n`,
+    });
+    const p = await loadProject(dir);
+    const bad = p.diagnostics.find((d) => d.code === "PB_DEFINITION_INVALID" && /mcu-board/.test(d.message));
+    expect(bad).toMatchObject({ severity: "error", entity: { kind: "definition", id: "mcu-board" }, source: { file: "src/board.uhd.ts", line: 2 } });
+    expect(bad!.message).toMatch(/mcu-board has no `interfaces` list/);
+    expect(p.definitions.has("mcu-board")).toBe(false);
+    expect(p.diagnostics.some((d) => d.code === "PB_UNRESOLVED_DEFINITION")).toBe(true);
+    expect(p.checks.find((c) => c.validator === "uhd/checkSystem")).toMatchObject({ status: "skipped", reason: expect.stringMatching(/invalid definitions/) });
+  });
+});
+
 describe("a project whose packages are not installed", () => {
   it("is told to link or install them, not shown a bare module error", async () => {
     // outside the workspace, so @protoboardai/core cannot be found from it

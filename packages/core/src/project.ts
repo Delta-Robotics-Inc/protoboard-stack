@@ -20,7 +20,7 @@ import { isSafePath } from "@protoboardai/cloud/client";
 import { bomFileDiagnostics } from "./bom-files.js";
 import { formerScopeDiagnostics } from "./scope.js";
 import { isInsideReal } from "./paths.js";
-import { artifactBaseDir, artifactBaseLabel, findProjectRoot, freshImporter, importTs, loadConfig, loadDefinitions, locateId, originEntry, type TsImporter } from "./load.js";
+import { artifactBaseDir, artifactBaseLabel, findProjectRoot, freshImporter, importTs, isDefinitionCandidate, loadConfig, loadDefinitions, locateId, malformedDefinition, originEntry, type TsImporter } from "./load.js";
 import type {
   CheckRun,
   DefinitionRecord,
@@ -103,8 +103,34 @@ export async function loadProject(dir = process.cwd(), options: LoadOptions = {}
 
   // ---- root and instance tree
   let rootDef: ModuleDef | undefined;
+  let rootDefInvalid = false;
   try {
-    rootDef = (await importer(join(root, config.root.source)))[config.root.export] as ModuleDef | undefined;
+    const rootValue = (await importer(join(root, config.root.source)))[config.root.export] as unknown;
+    if (isDefinitionCandidate(rootValue)) {
+      rootDef = rootValue;
+      const issues = malformedDefinition(rootValue);
+      const reported = diagnostics.some((d) => d.code === "PB_DEFINITION_INVALID" && d.entity.kind === "definition" && d.entity.id === rootValue.id);
+      if (issues.length) {
+        rootDefInvalid = true;
+        if (!reported) {
+          const rootFile = join(root, config.root.source);
+          const source = locateId(rootFile, rootValue.id, root);
+          for (const issue of issues) {
+            const at = issue.locate ? locateId(rootFile, issue.locate.value, root, issue.locate.key) : source;
+            diagnostics.push({
+              code: "PB_DEFINITION_INVALID",
+              severity: "error",
+              entity: { kind: "definition", id: rootValue.id },
+              message: issue.message,
+              source: at.line ? at : source,
+              validator: "protoboard/loader",
+            });
+          }
+        }
+      }
+    } else {
+      rootDef = rootValue as ModuleDef | undefined;
+    }
   } catch {
     rootDef = undefined;
   }
@@ -126,7 +152,7 @@ export async function loadProject(dir = process.cwd(), options: LoadOptions = {}
   const once = (key: string) => (reported.has(key) ? false : (reported.add(key), true));
   /** Missing definition id → the instances that use it (B6). */
   const unresolvedUsers = new Map<string, string[]>();
-  if (rootDef) {
+  if (rootDef && !rootDefInvalid) {
     instances.push({ path: "", definition: rootDef.id, name: rootDef.name, kind: rootDef.kind ?? "module", quantity: 1 });
     const walk = (def: ModuleDef, path: string, stack: string[]) => {
       for (const link of def.links ?? []) {
@@ -238,7 +264,8 @@ export async function loadProject(dir = process.cwd(), options: LoadOptions = {}
     }
   }
   runs.push({ validator: "protoboard/registry", status: "ran", counts: count(diagnostics, "protoboard/registry") });
-  runs.push({ validator: "protoboard/resolve", status: rootDef ? "ran" : "skipped", ...(rootDef ? {} : { reason: "no root" }), counts: count(diagnostics, "protoboard/resolve") });
+  const resolveSkip = !rootDef ? "no root" : rootDefInvalid ? "invalid root" : undefined;
+  runs.push({ validator: "protoboard/resolve", status: resolveSkip ? "skipped" : "ran", ...(resolveSkip ? { reason: resolveSkip } : {}), counts: count(diagnostics, "protoboard/resolve") });
 
   // ---- artifacts: resolve each against its origin's base
   const artifacts: ResolvedArtifact[] = [];
