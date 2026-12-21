@@ -30,13 +30,13 @@
   },
   "dependencies": {
     "@deltarobotics/uhd-viewer": "^0.2.1",
-    "@modelcontextprotocol/sdk": "1.32.1",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "@protoboardai/core": "^0.3.0",
     "@protoboardai/ext-sourcing": "^0.3.0",
     "@protoboardai/views": "^0.3.0",
     "@protoboardai/web-viewer": "^0.3.0",
     "meow": "^14.1.0",
-    "tsx": "^4.23.8",
+    "tsx": "^4.23.16",
     "zod": "3.25.76"
   },
   "keywords": [

@@ -51,10 +51,10 @@
   "devDependencies": {
     "@deltarobotics/uhd": "file:../uhd",
     "@deltarobotics/uhd-viewer": "file:../uhd-viewer",
-    "@types/node": "^26.1.2",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.2.18",
-    "tsx": "^4.23.8",
-    "typescript": "^7.0.2",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
     "vitest": "^3.2.4"
   },
   "overrides": {
